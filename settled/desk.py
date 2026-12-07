@@ -67,7 +67,7 @@ VOICEMODE_VOICES_DIR names theirs); each tool's settings file where
 schemas.py says that tool reads it. Every tap is logged: apply.jsonl, one
 line per tap or push, with the result.
 """
-import hashlib, itertools, json, os, queue, re, socket, subprocess, sys, threading, time
+import hashlib, itertools, json, os, queue, re, shutil, socket, subprocess, sys, threading, time
 import urllib.request
 from pathlib import Path
 
@@ -733,12 +733,21 @@ def tools(ears: dict, cap: dict) -> dict:
     return out
 
 
-def sounds_service() -> bool:
-    """Whether the ear-sounds launch agent is loaded on this Mac. A bare `ears services
+def has_launchd() -> bool:
+    """Whether this host has launchd's `launchctl` (macOS). Elsewhere a launch agent
+    cannot be asked about at all, so its state is unknown, not "not installed"."""
+    return shutil.which("launchctl") is not None
+
+
+def sounds_service() -> bool | None:
+    """Whether the ear-sounds launch agent is loaded on this Mac; None (unknown) on a host
+    with no launchctl, where the question has no answer yet. A bare `ears services
     install` does not load it (sessionvoice services.py:51-57), so a toggle drawn from the
     sounds file alone would look on while nothing plays.
     launchctl print answers only for a loaded service; run() is "" otherwise. Three labels:
     the kit's, and the two a hand-rendered sidecar still runs under (services.py HAND)."""
+    if not has_launchd():
+        return None
     return any(run("launchctl", "print", f"gui/{os.getuid()}/{label}") for label in SOUNDS_LABELS)
 
 

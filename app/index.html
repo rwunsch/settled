@@ -627,6 +627,8 @@
           (ears.sounds_service
             ? row("Ear sounds", "On: a tick each time your words are caught.", '<button class="sw' + (sOn ? " on" : "") +
                 '" data-earsounds="' + (sOn ? "off" : "on") + '" aria-pressed="' + sOn + '"></button>')
+            : ears.sounds_service === null
+            ? row("Ear sounds", "Whether the sounds service runs on " + H() + " is unknown: it has no launchd to ask.", '<span class="val">Unknown</span>')
             : row("Ear sounds", "The sounds service is not installed on " + H() + ".", '<span class="val">Not installed</span>'))) +
         (!on ? '<button class="cta" data-path="' + attr(["ears", "listen"]) + '" data-value="true">Turn the ears on</button>' : "") +
         '<div class="foot doc"><a href="#" data-go="doc">What listens, who can hear, and when — the plain document</a></div>' +

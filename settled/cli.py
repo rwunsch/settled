@@ -39,6 +39,7 @@ import argparse
 import json
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -47,6 +48,20 @@ LABEL = "dev.sessionkit.settled.desk"
 LEGACY_LABELS = ("dev.sessionkit.settled.web",)   # the label before the service file
 SERVICE = LABEL.rsplit(".", 1)[1]                 # the service's name: the label's tail
 DEFAULT_PORT = 8770
+
+
+def launchd() -> bool:
+    """Whether this host has launchd's `launchctl`, the one service manager the
+    install, uninstall and status verbs drive. Off macOS there is none yet (a
+    shared service seam for systemd is the kit's, not settled's), so those verbs
+    say so and point at `settled serve` instead of crashing on a missing binary."""
+    return shutil.which("launchctl") is not None
+
+
+def no_launchd(verb: str) -> str:
+    return (f"settled {verb}: service install not yet supported on this platform ({sys.platform}: "
+            f"no launchctl). Run the desk in the foreground instead: `settled serve [--port N]` "
+            f"(in a tmux window, say), then open http://localhost:<port>/.")
 
 
 def home() -> Path:
@@ -158,11 +173,16 @@ def cmd_serve(a: argparse.Namespace) -> int:
 def cmd_install(a: argparse.Namespace) -> int:
     data = plist(a.port)
     text = plistlib.dumps(data, sort_keys=False).decode()
-    if a.dry_run:
+    if a.dry_run:   # a preview writes nothing, so it runs anywhere
         print(text, end="")
         print(f"# would write {plist_path()} and load it, and write {service_path()}; nothing written",
               file=sys.stderr)
+        if not launchd():
+            print("# " + no_launchd("install"), file=sys.stderr)
         return 0
+    if not launchd():
+        print(no_launchd("install"), file=sys.stderr)
+        return 2
     (home() / "log").mkdir(parents=True, exist_ok=True)
     p = plist_path()
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -192,6 +212,9 @@ def cmd_install(a: argparse.Namespace) -> int:
 
 
 def cmd_uninstall(_: argparse.Namespace) -> int:
+    if not launchd():
+        print(no_launchd("uninstall"), file=sys.stderr)
+        return 2
     uid = os.getuid()
     for label in boot_out_legacy(uid):
         print(f"settled: booted out the old {label} and removed its plist")
@@ -207,7 +230,19 @@ def cmd_uninstall(_: argparse.Namespace) -> int:
     return 1 if why else 0
 
 
+def passkeys():
+    try:
+        from settled import webauth
+        return len(webauth.load())
+    except Exception as x:   # a missing dependency must not hide the agent's state
+        return f"? ({type(x).__name__})"
+
+
 def cmd_status(_: argparse.Namespace) -> int:
+    if not launchd():
+        print(f"agent: unsupported here ({sys.platform}: no launchctl; service install not yet "
+              f"supported, run `settled serve` in the foreground); passkeys: {passkeys()}")
+        return 0
     r = subprocess.run(["launchctl", "list"], capture_output=True, text=True)
     row = next((ln for ln in r.stdout.splitlines() if ln.endswith(LABEL)), None)
     p = plist_path()
@@ -216,11 +251,7 @@ def cmd_status(_: argparse.Namespace) -> int:
         args = plistlib.loads(p.read_bytes()).get("ProgramArguments", [])
         if "--port" in args:
             port = args[args.index("--port") + 1]
-    try:
-        from settled import webauth
-        keys = len(webauth.load())
-    except Exception as x:   # a missing dependency must not hide the agent's state
-        keys = f"? ({type(x).__name__})"
+    keys = passkeys()
     print(f"agent: {'loaded (' + row.split()[0] + ')' if row else 'not loaded'}; "
           f"plist: {'present' if p.exists() else 'absent'}; port: {port or '-'}; passkeys: {keys}")
     return 0

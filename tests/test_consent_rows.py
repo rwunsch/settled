@@ -72,13 +72,28 @@ def test_hears_is_kept_between_polls(monkeypatch):
 
 
 def test_sounds_service_is_what_launchctl_says(monkeypatch):
+    monkeypatch.setattr(desk, "has_launchd", lambda: True)   # the Mac's answer, on any host
     monkeypatch.setattr(desk, "run", canned({}))
     assert desk.sounds_service() is False
     monkeypatch.setattr(desk, "run", canned({"launchctl": "gui/501/dev.sessionkit.voice.ears-sounds = {\n\tstate = running"}))
     assert desk.sounds_service() is True
 
 
+def test_sounds_service_is_unknown_with_no_launchctl(monkeypatch):
+    """Off macOS there is no launchd to ask: None (unknown), never False ("not installed"),
+    and launchctl is never run."""
+    monkeypatch.setattr(desk, "has_launchd", lambda: False)
+    monkeypatch.setattr(desk, "run", lambda *cmd: (_ for _ in ()).throw(AssertionError(cmd)))
+    assert desk.sounds_service() is None
+
+
+def test_the_page_says_unknown_when_the_sounds_service_is_null():
+    page = (ROOT / "app" / "index.html").read_text()
+    assert "ears.sounds_service === null" in page and '<span class="val">Unknown</span>' in page
+
+
 def test_sounds_service_knows_the_hand_rendered_labels_too(monkeypatch):
+    monkeypatch.setattr(desk, "has_launchd", lambda: True)   # the Mac's answer, on any host
     """A host still on dev.sessionvoice.* or dev.voicemode.*
     plays sounds; "Not installed" there would be false."""
     for label in ("dev.sessionvoice.ears-sounds", "dev.voicemode.ears-sounds"):
@@ -89,6 +104,7 @@ def test_sounds_service_knows_the_hand_rendered_labels_too(monkeypatch):
 
 
 def test_state_carries_who_hears_and_the_sounds_service(monkeypatch):
+    monkeypatch.setattr(desk, "has_launchd", lambda: True)   # the Mac's answer, on any host
     monkeypatch.setattr(desk, "capture", lambda: {"up": False, "device": ""})
     monkeypatch.setattr(desk, "devices", lambda kind: [])
     monkeypatch.setattr(desk, "mouth_voices", lambda: {})

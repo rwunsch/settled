@@ -83,3 +83,45 @@ def test_pyproject_declares_the_runtime_list_and_the_script():
     assert p["project"]["scripts"]["settled"] == "settled.cli:main"
     assert "settled.app" in p["tool"]["setuptools"]["packages"]
     assert p["tool"]["setuptools"]["package-dir"]["settled.app"] == "app"
+
+
+# --- a host with no launchctl (Linux): say so, point at `serve`, write nothing ---
+
+def no_launchctl(tmp_path: Path) -> dict:
+    """A scratch HOME and a PATH with no launchctl on it (sys.executable is absolute)."""
+    (tmp_path / "home").mkdir()
+    (tmp_path / "bin").mkdir()
+    return {"HOME": str(tmp_path / "home"), "PATH": str(tmp_path / "bin"),
+            "SETTLED_HOME": str(tmp_path / "settled")}
+
+
+def test_install_with_no_launchctl_refuses_clearly_and_writes_nothing(tmp_path):
+    r = run("install", "--port", "8799", env=no_launchctl(tmp_path))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "not yet supported" in r.stderr and "settled serve" in r.stderr
+    assert "Traceback" not in r.stderr
+    assert not (tmp_path / "home" / "Library").exists()
+    assert not (tmp_path / "home" / ".sessionkit").exists()
+    assert not (tmp_path / "settled").exists()
+
+
+def test_uninstall_with_no_launchctl_refuses_clearly(tmp_path):
+    r = run("uninstall", env=no_launchctl(tmp_path))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "not yet supported" in r.stderr and "Traceback" not in r.stderr
+    assert not (tmp_path / "home" / ".sessionkit").exists()
+
+
+def test_status_with_no_launchctl_reports_instead_of_crashing(tmp_path):
+    r = run("status", env={**no_launchctl(tmp_path), "SETTINGS_PASSKEYS": str(tmp_path / "pk.json")})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.startswith("agent: unsupported here") and "settled serve" in r.stdout
+    assert "passkeys:" in r.stdout
+
+
+def test_install_dry_run_with_no_launchctl_still_previews(tmp_path):
+    r = run("install", "--dry-run", env=no_launchctl(tmp_path))
+    assert r.returncode == 0, r.stderr
+    assert plistlib.loads(r.stdout.encode())["Label"] == cli.LABEL
+    assert "not yet supported" in r.stderr
+    assert not (tmp_path / "settled").exists()
