@@ -175,7 +175,13 @@ def install(pyproject, home, tmp_path_factory) -> dict:
     wheels = sorted(dist.glob("settled-*.whl"))
     assert wheels, f"no settled wheel in {dist}: {sorted(p.name for p in dist.iterdir())}"
     spec = f"{wheels[-1]}[{EXTRA}]" if EXTRA else str(wheels[-1])
-    rc, out, err = run([uv, "tool", "install", "--python", sys.executable, spec], env=env, timeout=600)
+    # settled depends on sessionplatform, which is not on PyPI yet: until it is
+    # published, the sibling checkout (pyproject's [tool.uv.sources]) is handed
+    # to the install, as the kit's own dev install does (`--with-editable`).
+    sibling = REPO.parent / "sessionplatform"
+    with_platform = ["--with", str(sibling)] if (sibling / "pyproject.toml").is_file() else []
+    rc, out, err = run([uv, "tool", "install", "--python", sys.executable, *with_platform, spec],
+                       env=env, timeout=600)
     assert rc == 0, f"uv tool install {spec!r} failed:\n{out}\n{err}"
     cmd = root / "bin" / "settled"
     assert cmd.is_file(), f"no `settled` in {root / 'bin'}: {sorted(p.name for p in (root / 'bin').iterdir())}"

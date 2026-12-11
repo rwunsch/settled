@@ -8,3 +8,4 @@ websockets     # web.py's socket (test_web_session, test_web_stepup, test_web_or
 tomlkit        # schemas.py: the TOML write path (test_toml); a RUNTIME dep too (requirements.txt)
 sessiontools   # schemas.py: the kit's registry, the settled[kit] extra at runtime (test_paths, the gate)
 jsonschema     # schemas.py with the kit: the full validator (sessiontools brings it; the settled[kit] extra names it)
+-e ../sessionplatform   # cli.py: install/uninstall/status on systemd --user (Linux), test_cli_systemd; the sibling checkout, editable, until it is published

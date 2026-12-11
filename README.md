@@ -42,6 +42,14 @@ address, choose **Enrol this device**, type the code, then choose
 **Make the passkey**. If you can reach the address that has a passkey,
 unlocking there and adding one is the other way.
 
+**On Linux**, `settled install` writes the same job as a systemd user unit,
+`~/.config/systemd/user/dev.sessionkit.settled.desk.service`, and runs
+`systemctl --user daemon-reload` and `enable --now`; `settled uninstall` runs
+`disable --now` and removes the unit; `settled status` reads the unit's state
+and pid (`journalctl --user -u dev.sessionkit.settled.desk.service` has its
+journal, and the log is the same `web.log`). With neither launchd nor
+systemd, the three say so in one line and point at `settled serve`.
+
 `settled install` also writes the desk's service file,
 `~/.sessionkit/settled/services/desk.json`, so `sessionkit service list` shows it
 as `desk` in the `settled` group. `settled serve [--port N]` runs the desk in the
@@ -128,7 +136,9 @@ tests/conftest.py sets the same four guards for a bare `pytest tests`, and
 fails any test that leaves a fake behind; tests/test_guards.py proves both.
 
 **Runtime deps** are declared in `pyproject.toml` and, for the checkout's env,
-in `requirements.txt`: cryptography, websockets, tomlkit, on python3 >= 3.11.
+in `requirements.txt`: cryptography, websockets, tomlkit and sessionplatform
+(the kit's service layer, the sibling checkout `-e ../sessionplatform` until it
+is published), on python3 >= 3.11.
 Without tomlkit a TOML write refuses and names the module; reading TOML uses
 stdlib `tomllib`, so TOML screens still draw. `requirements-test.txt` repeats
 every runtime dep for the suite, and tests/test_guards.py holds the two lists

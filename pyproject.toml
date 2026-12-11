@@ -10,6 +10,7 @@ dependencies = [
     "websockets>=16,<18",   # web.py's socket; the kit venv carries 16, the settings venv 17
     "cryptography>=42",     # webauth.py: passkeys
     "tomlkit",              # schemas.py: TOML with comments kept
+    "sessionplatform>=0.1.0",  # cli.py: install/uninstall/status on systemd --user (Linux)
 ]
 
 [project.optional-dependencies]
@@ -20,6 +21,10 @@ kit = ["sessiontools>=0.3.3", "jsonschema>=4"]  # the kit's registry, and its va
 
 [project.scripts]
 settled = "settled.cli:main"
+
+# The sibling checkout, editable, until sessionplatform is published.
+[tool.uv.sources]
+sessionplatform = { path = "../sessionplatform", editable = true }
 
 [build-system]
 requires = ["setuptools>=77"]  # PEP 639: an SPDX `license` string and `license-files`

@@ -92,9 +92,18 @@ def test_make_test_sets_all_four_guards():
 
 # --- the deps are declared, in the one file make test reads -------------------
 
+def requirement_name(line: str) -> str:
+    """A requirements line's package name: `name>=1  # why` is `name`, and an
+    editable sibling checkout, `-e ../sessionplatform`, is its folder's name."""
+    spec = line.split("#", 1)[0].strip()
+    if spec.startswith("-e "):
+        return Path(spec[3:].strip()).name
+    return re.split(r"[\s<>=!~;\[#]", spec, maxsplit=1)[0]
+
+
 def declared(name: str = "requirements-test.txt") -> set:
     lines = (ROOT / name).read_text().splitlines()
-    names = (re.split(r"[\s<>=!~;\[#]", ln.strip(), maxsplit=1)[0] for ln in lines)
+    names = (requirement_name(ln) for ln in lines)
     return {n.lower() for n in names if n}
 
 

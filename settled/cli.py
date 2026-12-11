@@ -2,8 +2,8 @@
 
     settled enrol               a one-time code: an address with no passkey of its own enrols one
     settled serve [--port N]    the desk, on 127.0.0.1 (default 8770)
-    settled install [--port N] [--dry-run]   the launch agent that keeps `serve` running, and its service file
-    settled uninstall           boot that agent out, remove its plist; the service file says enabled: false
+    settled install [--port N] [--dry-run]   the launch agent (Linux: systemd unit) that keeps `serve` running, and its service file
+    settled uninstall           boot that agent out, remove its plist (unit); the service file says enabled: false
     settled status              is the agent loaded, which port, how many passkeys
     settled web-room            the front door's room descriptor: refuses until the splice
 
@@ -32,6 +32,14 @@ The name is `desk`, not `web`: sessiontools declares its front door as
 with one name as both bad. The label was `dev.sessionkit.settled.web` before
 the service file; `install` and `uninstall` boot that one out too and remove its plist,
 so a Mac that installed it before does not run two desks on one port.
+
+ON LINUX the same job is a systemd user unit, through sessionplatform's
+SystemdUser (the kit's shared service seam): the plist's fields read into a
+JobSpec, written to `~/.config/systemd/user/dev.sessionkit.settled.desk.service`,
+`systemctl --user daemon-reload` and `enable --now`; `uninstall` is `disable
+--now`, the unit removed, a reload; `status` reads `systemctl --user show`.
+launchctl on PATH means launchd, as before, so macOS is exactly as it was. A
+host with neither says so in one line and points at `settled serve`.
 """
 from __future__ import annotations
 
@@ -58,10 +66,27 @@ def launchd() -> bool:
     return shutil.which("launchctl") is not None
 
 
-def no_launchd(verb: str) -> str:
-    return (f"settled {verb}: service install not yet supported on this platform ({sys.platform}: "
-            f"no launchctl). Run the desk in the foreground instead: `settled serve [--port N]` "
-            f"(in a tmux window, say), then open http://localhost:<port>/.")
+def systemd():
+    """sessionplatform's SystemdUser when systemd --user is this host's service
+    manager (`services.current()`), else the reason there is none, as a str."""
+    try:
+        from sessionplatform import services
+    except ImportError as x:      # an env that predates the dependency
+        return f"sessionplatform is not installed ({x})"
+    try:
+        backend = services.current()
+    except services.NoManager as x:
+        return str(x)
+    if isinstance(backend, services.SystemdUser):
+        return backend
+    return f"{backend.name} is not usable here ({sys.platform}: no launchctl)"
+
+
+def no_launchd(verb: str, why: str = "") -> str:
+    why = why or f"{sys.platform}: no launchctl"
+    return (f"settled {verb}: service install needs launchd (macOS) or systemd --user (Linux), "
+            f"and neither is here ({why}). Run the desk in the foreground instead: "
+            f"`settled serve [--port N]` (in a tmux window, say), then open http://localhost:<port>/.")
 
 
 def home() -> Path:
@@ -156,6 +181,23 @@ def plist(port: int) -> dict:
     }
 
 
+def job_spec(port: int):
+    """The launch agent's plist, read into sessionplatform's JobSpec for systemd:
+    the same program, environment and log; KeepAlive is Restart=always, RunAtLoad
+    is WantedBy=default.target."""
+    from sessionplatform.services import JobSpec
+    d = plist(port)
+    return JobSpec(label=d["Label"], argv=tuple(d["ProgramArguments"]),
+                   env=dict(d["EnvironmentVariables"]), keepalive=d["KeepAlive"],
+                   stdout=d["StandardOutPath"], stderr=d["StandardErrorPath"],
+                   run_at_load=d["RunAtLoad"], description="the settled settings desk")
+
+
+def unreachable(verb: str, x: Exception) -> str:
+    return (f"settled {verb}: systemd --user cannot be reached from this shell ({x}); "
+            f"run it from a login shell, or `settled serve` in the foreground")
+
+
 def cmd_enrol(_: argparse.Namespace) -> int:
     from settled import web
     web.enrol()
@@ -171,6 +213,10 @@ def cmd_serve(a: argparse.Namespace) -> int:
 
 
 def cmd_install(a: argparse.Namespace) -> int:
+    if not launchd():
+        sd = systemd()
+        if not isinstance(sd, str):
+            return install_systemd(a, sd)
     data = plist(a.port)
     text = plistlib.dumps(data, sort_keys=False).decode()
     if a.dry_run:   # a preview writes nothing, so it runs anywhere
@@ -178,10 +224,10 @@ def cmd_install(a: argparse.Namespace) -> int:
         print(f"# would write {plist_path()} and load it, and write {service_path()}; nothing written",
               file=sys.stderr)
         if not launchd():
-            print("# " + no_launchd("install"), file=sys.stderr)
+            print("# " + no_launchd("install", sd), file=sys.stderr)
         return 0
     if not launchd():
-        print(no_launchd("install"), file=sys.stderr)
+        print(no_launchd("install", sd), file=sys.stderr)
         return 2
     (home() / "log").mkdir(parents=True, exist_ok=True)
     p = plist_path()
@@ -211,9 +257,66 @@ def cmd_install(a: argparse.Namespace) -> int:
     return 0
 
 
+def install_systemd(a: argparse.Namespace, sd) -> int:
+    """`cmd_install` on systemd --user: the unit written and reloaded
+    (SystemdUser.install), the service file, then `enable --now`."""
+    from sessionplatform.services import Failed, Unreachable, render_unit
+    spec = job_spec(a.port)
+    unit = f"{LABEL}.service"
+    path = sd.job_path(LABEL, Path.home())
+    if a.dry_run:   # a preview writes nothing
+        print(render_unit(spec), end="")
+        print(f"# would write {path}, run systemctl --user daemon-reload and systemctl --user "
+              f"enable --now {unit}, and write {service_path()}; nothing written", file=sys.stderr)
+        return 0
+    (home() / "log").mkdir(parents=True, exist_ok=True)
+    try:
+        if path.exists():       # our running desk, if any, before its unit is replaced
+            sd.unload(LABEL)
+        sd.install(spec, Path.home())
+        # As on macOS, the file is written before the load: a failed start then
+        # shows in `sessionkit service` as down, with this install command beside it.
+        why = write_service(service_record(a.port, True))
+        say_service(True, why)
+        r = sd.load(LABEL, Path.home())
+    except (Unreachable, Failed) as x:
+        print(unreachable("install", x), file=sys.stderr)
+        return 1
+    if r.rc != 0:
+        print(f"settled install: systemctl --user enable --now {unit} failed ({r.rc}): {r.out.strip()} "
+              f"(journalctl --user -u {unit})", file=sys.stderr)
+        return 1
+    if why:
+        return 1
+    print(f"settled: enabled and started {unit} on http://localhost:{a.port}/ "
+          f"(log {home() / 'log' / 'web.log'}; journalctl --user -u {unit})")
+    print(f"Next: run `settled enrol` here, open http://localhost:{a.port}/, choose Enrol this device "
+          f"and type the code.")
+    return 0
+
+
+def uninstall_systemd(sd) -> int:
+    """`cmd_uninstall` on systemd --user: `disable --now`, the unit removed, a reload."""
+    from sessionplatform.services import Failed, Unreachable
+    unit = f"{LABEL}.service"
+    there = sd.job_path(LABEL, Path.home()).exists()
+    try:
+        sd.remove(LABEL, Path.home())
+    except (Unreachable, Failed) as x:
+        print(unreachable("uninstall", x), file=sys.stderr)
+        return 1
+    print(f"settled: {unit} stopped and disabled; unit {'removed' if there else 'was not there'}")
+    why = write_service(service_record(installed_port(), False))
+    say_service(False, why)
+    return 1 if why else 0
+
+
 def cmd_uninstall(_: argparse.Namespace) -> int:
     if not launchd():
-        print(no_launchd("uninstall"), file=sys.stderr)
+        sd = systemd()
+        if not isinstance(sd, str):
+            return uninstall_systemd(sd)
+        print(no_launchd("uninstall", sd), file=sys.stderr)
         return 2
     uid = os.getuid()
     for label in boot_out_legacy(uid):
@@ -238,10 +341,33 @@ def passkeys():
         return f"? ({type(x).__name__})"
 
 
+def status_systemd(sd) -> int:
+    """`cmd_status` on systemd --user: the unit's state and pid, its file, its port."""
+    from sessionplatform.services import Failed, Unreachable
+    job = sd.job(LABEL, Path.home())
+    args = (job or {}).get("ProgramArguments", [])
+    port = args[args.index("--port") + 1] if "--port" in args[:-1] else None
+    try:
+        got = sd.printed(LABEL)
+    except (Unreachable, Failed) as x:
+        agent = f"unknown (systemd --user cannot be reached from this shell: {x})"
+    else:
+        if got is None:
+            agent = "not loaded"
+        else:
+            agent = (got.state or "loaded") + (f", pid {got.pid}" if got.pid else "")
+    print(f"agent: {agent}; unit: {'present' if job is not None else 'absent'}; "
+          f"port: {port or '-'}; passkeys: {passkeys()}")
+    return 0
+
+
 def cmd_status(_: argparse.Namespace) -> int:
     if not launchd():
-        print(f"agent: unsupported here ({sys.platform}: no launchctl; service install not yet "
-              f"supported, run `settled serve` in the foreground); passkeys: {passkeys()}")
+        sd = systemd()
+        if not isinstance(sd, str):
+            return status_systemd(sd)
+        print(f"agent: unsupported here ({no_launchd('status', sd).split(': ', 1)[1]}); "
+              f"passkeys: {passkeys()}")
         return 0
     r = subprocess.run(["launchctl", "list"], capture_output=True, text=True)
     row = next((ln for ln in r.stdout.splitlines() if ln.endswith(LABEL)), None)

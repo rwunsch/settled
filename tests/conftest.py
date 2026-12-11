@@ -19,6 +19,12 @@ os.environ["HOME"] = str(SANDBOX)
 os.environ["SETTINGS_VOICES_DIR"] = str(SANDBOX / "voices")
 os.environ["SETTINGS_VOICE_PREFS"] = str(SANDBOX / "voice-prefs.json")
 os.environ["SETTINGS_ROOT"] = str(SANDBOX / "settings-root")
+# No test reaches the real systemd: sessionplatform runs the program this
+# variable names, and here it names nothing that exists (a test that wants
+# systemd points it at tests/_fakesystemctl.py). The manager is never forced.
+os.environ["SESSIONPLATFORM_SYSTEMCTL"] = str(SANDBOX / "no-systemctl-here")
+for _k in ("SESSIONKIT_SYSTEMCTL", "SESSIONPLATFORM_SERVICE_MANAGER", "SESSIONKIT_SERVICE_MANAGER"):
+    os.environ.pop(_k, None)
 
 
 # --- guards (2)-(4), and no test leaves a fake behind -----------------------
